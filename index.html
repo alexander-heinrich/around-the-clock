@@ -194,7 +194,7 @@
 
     .small-row {
       display: grid;
-      grid-template-columns: 1fr 1fr 1fr;
+      grid-template-columns: repeat(4, 1fr);
       gap: 8px;
       margin-bottom: 12px;
     }
@@ -208,6 +208,53 @@
 
     .danger {
       color: #fb7185 !important;
+    }
+
+    .averages {
+      display: none;
+      background: #1b1d23;
+      border: 1px solid #3f3f46;
+      border-radius: 22px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+
+    .averages.show {
+      display: block;
+    }
+
+    .averages-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      color: #a1a1aa;
+      font-size: 13px;
+      margin-bottom: 10px;
+    }
+
+    .avg-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+
+    .avg-cell {
+      background: #15171c;
+      border: 1px solid #2d3038;
+      border-radius: 12px;
+      padding: 9px 4px;
+      text-align: center;
+    }
+
+    .avg-value {
+      font-size: 18px;
+      font-weight: 800;
+    }
+
+    .avg-games {
+      color: #71717a;
+      font-size: 11px;
+      margin-top: 2px;
     }
 
     .scoreboard {
@@ -292,6 +339,14 @@
         border-radius: 10px;
         padding: 8px 3px;
       }
+
+      .small-row {
+        grid-template-columns: 1fr 1fr;
+      }
+
+      .avg-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
     }
   </style>
 </head>
@@ -335,7 +390,16 @@
     <div class="small-row">
       <button id="undoBtn" type="button">Undo</button>
       <button id="newBtn" type="button">New Game</button>
+      <button id="avgBtn" type="button">Averages</button>
       <button id="resetBtn" class="danger" type="button">Reset Best</button>
+    </div>
+
+    <div id="averages" class="averages">
+      <div class="averages-head">
+        <span>Average throws per number</span>
+        <span id="averageSummary">0 samples</span>
+      </div>
+      <div id="avgGrid" class="avg-grid"></div>
     </div>
 
     <div class="scoreboard">
@@ -363,6 +427,9 @@
         total: 0,
         best: null,
         complete: false,
+        averageTotals: Array(20).fill(0),
+        averageSamples: Array(20).fill(0),
+        averagesVisible: false,
         history: []
       };
     }
@@ -382,6 +449,13 @@
         total: Number(raw.total) || 0,
         best: raw.best === null || raw.best === undefined ? null : Number(raw.best),
         complete: Boolean(raw.complete),
+        averageTotals: Array.isArray(raw.averageTotals) && raw.averageTotals.length === 20
+          ? raw.averageTotals.map(n => Number(n) || 0)
+          : Array(20).fill(0),
+        averageSamples: Array.isArray(raw.averageSamples) && raw.averageSamples.length === 20
+          ? raw.averageSamples.map(n => Number(n) || 0)
+          : Array(20).fill(0),
+        averagesVisible: Boolean(raw.averagesVisible),
         history: Array.isArray(raw.history) ? raw.history : []
       };
     }
@@ -405,7 +479,10 @@
         throws: state.throws,
         total: state.total,
         best: state.best,
-        complete: state.complete
+        complete: state.complete,
+        averageTotals: state.averageTotals,
+        averageSamples: state.averageSamples,
+        averagesVisible: state.averagesVisible
       })));
 
       if (state.history.length > 100) {
@@ -425,10 +502,17 @@
       render();
     }
 
+    function recordAverage(target) {
+      const index = target - 1;
+      state.averageTotals[index] += state.throws[index];
+      state.averageSamples[index]++;
+    }
+
     function next() {
       if (state.complete) return;
 
       snapshot();
+      recordAverage(state.current);
 
       if (state.current < 20) {
         state.current++;
@@ -454,6 +538,9 @@
       state.total = previous.total;
       state.best = previous.best;
       state.complete = previous.complete;
+      state.averageTotals = previous.averageTotals || Array(20).fill(0);
+      state.averageSamples = previous.averageSamples || Array(20).fill(0);
+      state.averagesVisible = Boolean(previous.averagesVisible);
 
       save();
       render();
@@ -465,8 +552,14 @@
       }
 
       const best = state.best;
+      const averageTotals = state.averageTotals;
+      const averageSamples = state.averageSamples;
+      const averagesVisible = state.averagesVisible;
       state = fresh();
       state.best = best;
+      state.averageTotals = averageTotals;
+      state.averageSamples = averageSamples;
+      state.averagesVisible = averagesVisible;
 
       save();
       render();
@@ -484,9 +577,25 @@
       render();
     }
 
+    function toggleAverages() {
+      state.averagesVisible = !state.averagesVisible;
+      save();
+      render();
+    }
+
     function completedCount() {
       if (state.complete) return 20;
       return Math.max(0, state.current - 1);
+    }
+
+    function averageFor(index) {
+      const samples = state.averageSamples[index];
+      if (!samples) return "-";
+      return (state.averageTotals[index] / samples).toFixed(1);
+    }
+
+    function averageSampleCount() {
+      return state.averageSamples.reduce((sum, value) => sum + value, 0);
     }
 
     function render() {
@@ -520,6 +629,37 @@
 
       document.getElementById("countBtn").disabled = state.complete;
       document.getElementById("nextBtn").disabled = state.complete;
+      document.getElementById("avgBtn").textContent = state.averagesVisible ? "Hide Avg" : "Averages";
+
+      const averages = document.getElementById("averages");
+      averages.classList.toggle("show", state.averagesVisible);
+      document.getElementById("averageSummary").textContent = averageSampleCount() + " samples";
+
+      const avgGrid = document.getElementById("avgGrid");
+      avgGrid.innerHTML = "";
+
+      for (let i = 1; i <= 20; i++) {
+        const index = i - 1;
+        const cell = document.createElement("div");
+        cell.className = "avg-cell";
+
+        const num = document.createElement("div");
+        num.className = "num";
+        num.textContent = i;
+
+        const value = document.createElement("div");
+        value.className = "avg-value";
+        value.textContent = averageFor(index);
+
+        const games = document.createElement("div");
+        games.className = "avg-games";
+        games.textContent = state.averageSamples[index] + " played";
+
+        cell.appendChild(num);
+        cell.appendChild(value);
+        cell.appendChild(games);
+        avgGrid.appendChild(cell);
+      }
 
       const grid = document.getElementById("grid");
       grid.innerHTML = "";
@@ -554,6 +694,7 @@
     document.getElementById("nextBtn").addEventListener("click", next);
     document.getElementById("undoBtn").addEventListener("click", undo);
     document.getElementById("newBtn").addEventListener("click", newGame);
+    document.getElementById("avgBtn").addEventListener("click", toggleAverages);
     document.getElementById("resetBtn").addEventListener("click", resetBest);
 
     let lastTouchEnd = 0;
